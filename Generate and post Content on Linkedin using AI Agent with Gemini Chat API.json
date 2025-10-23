@@ -1,0 +1,1386 @@
+{
+  "name": "Generate and post Content on Linkedin using AI Agent with Gemini Chat API",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "c413cfbd-9214-4345-966e-60bdb1bd3c67",
+      "name": "When clicking ‘Execute workflow’",
+      "type": "n8n-nodes-base.manualTrigger",
+      "position": [
+        1056,
+        192
+      ],
+      "typeVersion": 1
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "baaa3fc3-f510-4af1-80ac-7b46619de020",
+              "name": "niche",
+              "type": "string",
+              "value": "startup founders in SaaS"
+            },
+            {
+              "id": "287ddc20-8032-4fc4-8913-ca52fbb58d29",
+              "name": "audience",
+              "type": "string",
+              "value": "growth-focused professionals"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "d0c9bc20-3feb-4e5f-b6b3-5436cacc9c56",
+      "name": "Edit Fields",
+      "type": "n8n-nodes-base.set",
+      "position": [
+        1280,
+        192
+      ],
+      "typeVersion": 3.4
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=You are a content strategist for LinkedIn.\nGiven a niche and audience, return 10 scroll-stopping post ideas as compact titles.\nOutput STRICT JSON:\n{\n  \"ideas\": [\n    {\"id\": 1, \"title\": \"...\"},\n    ...\n    {\"id\": 10, \"title\": \"...\"}\n  ]\n}\nNiche: {{$json.niche}}\nAudience: {{$json.audience}}\n",
+        "options": {}
+      },
+      "id": "41f81a6e-b4c6-4a64-bc16-a865c286b811",
+      "name": "AI Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "position": [
+        1504,
+        192
+      ],
+      "typeVersion": 2.2
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "2dee0e18-2a47-43ef-bd40-e0930c564d4e",
+      "name": "Google Gemini Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "position": [
+        1584,
+        416
+      ],
+      "typeVersion": 1,
+      "credentials": {
+        "googlePalmApi": {
+          "id": "RDxINBUpAw8sERNf",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// 1) Get raw AI output from the previous node\nlet raw = $input.first().json.output || $json.data || \"\";\n\n// 2) Remove ```json fences if present\nraw = raw.replace(/```json/i, \"\").replace(/```/g, \"\").trim();\n\n// 3) Parse\nlet data;\ntry { data = JSON.parse(raw); }\ncatch (e) { throw new Error(\"Gemini did not return valid JSON:\\n\" + raw); }\n\nconst ideas = data.ideas || [];\n\n// 4) Create correlationId for this email thread/session\nconst correlationId = Date.now().toString() + '-' + Math.random().toString(36).slice(2,8);\n\n// 5) Build a nice email body\nlet body = `Here are 10 LinkedIn post ideas for “$('Edit Fields').first().json.audience” in “$('Edit Fields').first().json.niche”:\\n\\n`;\nideas.forEach(i => { body += `${i.id}. ${i.title}\\n`; });\nbody += `\\nReply with the number (1–10) to draft posts.\\n`;\n\n// 6) Return\nreturn [{\n  correlationId,\n  niche: $('Edit Fields').first().json.niche,\n  audience: $('Edit Fields').first().json.audience,\n  ideas,\n  emailBody: body\n}];\n"
+      },
+      "id": "4ed6ee6d-2b16-4245-9562-2c8148f28b32",
+      "name": "Code",
+      "type": "n8n-nodes-base.code",
+      "position": [
+        1856,
+        192
+      ],
+      "typeVersion": 2
+    },
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "filters": {
+          "includeSpamTrash": false,
+          "q": "=(in:inbox OR in:sent) (subject:\"Your 10 LinkedIn Ideas [CID:]\" OR subject:\"Drafts for\"",
+          "sender": "hariaran00@gmail.com "
+        }
+      },
+      "id": "8e5fccf8-654f-4315-a64d-dc5d5e45874e",
+      "name": "Gmail Trigger",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "position": [
+        1056,
+        784
+      ],
+      "executeOnce": false,
+      "typeVersion": 1.3,
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "GidgajbXguwPFpgR",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Pull a plain text we can regex against (snippet is usually fine)\nconst text = ($input.first().json.snippet || '').trim();\n\n// First number in the reply\nconst numMatch = text.match(/\\d+/);\nconst selectedNumber = numMatch ? Number(numMatch[0]) : null;\n\n// Extract correlationId from Subject header\nlet subject = $input.first().json.Subject\nconst cidMatch = subject.match(/\\[CID:\\s*([^\\]]+)\\]/i);\nconst correlationId = cidMatch ? cidMatch[1] : null;\n\n// Who replied (optional, can be useful)\nlet from = '';\nif ($json.payload && $json.payload.headers) {\n  const f = $json.payload.headers.find(h => h.name === 'From');\n  from = f ? f.value : '';\n}\n\nif (!correlationId || !selectedNumber) {\n  return [{ kind: 'unknown', reason: 'Missing CID or number', subject, text }];\n}\n\nreturn [{\n  kind: 'numberReply',\n  selectedNumber,\n  correlationId,\n  from\n}];\n"
+      },
+      "id": "6ed135bc-fe76-49ab-a7d0-ce601f1b426a",
+      "name": "Code1",
+      "type": "n8n-nodes-base.code",
+      "position": [
+        1280,
+        784
+      ],
+      "typeVersion": 2
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse ideas into array\n// Access the capitalized 'Ideas' column from the input item.\nconst ideas = JSON.parse($input.first().json.Ideas || \"[]\");\n\n// Get the selected number (the approved idea's number) from the preceding Code1 node.\nconst selectedNumber = $('Code1').first().json.selectedNumber;\n\n// Find chosen idea. Using '==' instead of '===' to allow type coercion, \n// as the selectedNumber from the email reply is often a string, while i.id is a number.\nconst chosen = ideas.find(i => i.id == selectedNumber); \n\nif (!chosen) {\n  return [{\n    error: true,\n    msg: 'Idea not found. Check if the reply number was valid.',\n    selectedNumber,\n    CorrelationID: $input.first().json.CorrelationID\n  }];\n}\n\n// Return the data with the correct casing to match your Google Sheet headers\n// and the required 'SelectedTopic' field.\nreturn [{\n  // Output keys match the capitalized sheet columns\n  CorrelationID: $input.first().json.CorrelationID, \n  SelectedTopic: chosen.title,\n  Niche: $input.first().json.Niche, // Corrected to capitalized Niche\n  Audience: $input.first().json.Audience // Corrected to capitalized Audience\n}];"
+      },
+      "id": "bfb46ac5-4e24-4859-8168-31b1838f94e2",
+      "name": "Code2",
+      "type": "n8n-nodes-base.code",
+      "position": [
+        1952,
+        752
+      ],
+      "typeVersion": 2
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Create 3 LinkedIn post drafts about the topic below, tailored to the audience.\nLength: 120–200 words each, plain text. Avoid emojis unless natural.\nOutput strict JSON:\n{\n  \"Drafts\": [\n    {\"id\": 1, \"text\": \"...\"},\n    {\"id\": 2, \"text\": \"...\"},\n    {\"id\": 3, \"text\": \"...\"}\n  ]\n}\nTopic: {{$json.SelectedTopic}}\nAudience: {{$json.Audience}}\nNiche: {{$json.Niche}}\nTone: insightful, practical, founder-friendly\n",
+        "options": {}
+      },
+      "id": "e62cdced-4d7c-4cb3-b241-e9de19034faa",
+      "name": "AI Agent1",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "position": [
+        2176,
+        656
+      ],
+      "typeVersion": 2.2
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "3ef2001e-8785-43a1-875c-5656f2fd5335",
+      "name": "Google Gemini Chat Model1",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "position": [
+        2256,
+        880
+      ],
+      "typeVersion": 1,
+      "credentials": {
+        "googlePalmApi": {
+          "id": "RDxINBUpAw8sERNf",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "version": 2,
+                  "leftValue": "",
+                  "caseSensitive": true,
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "id": "a7824eea-4a1c-4e56-abfb-7b01f2195d76",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "leftValue": "={{ $json.Stage }}",
+                    "rightValue": "=\"Ideas\""
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Drafts Path"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "version": 2,
+                  "leftValue": "",
+                  "caseSensitive": true,
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "id": "9fcf7470-47bb-4ec6-bf94-dd154f4c5220",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "leftValue": "={{ $json.Stage }}",
+                    "rightValue": "=\"Drafts\""
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Publish Path"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "version": 2,
+                  "leftValue": "",
+                  "caseSensitive": true,
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "id": "c92dcf46-6b16-49d2-b4a8-9612c8615a42",
+                    "operator": {
+                      "type": "string",
+                      "operation": "empty",
+                      "singleValue": true
+                    },
+                    "leftValue": "={{ $json.Stage }}",
+                    "rightValue": ""
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "END"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "15b40a6d-c29c-446e-a118-731ab85f9e61",
+      "name": "Switch",
+      "type": "n8n-nodes-base.switch",
+      "position": [
+        1728,
+        768
+      ],
+      "typeVersion": 3.2
+    },
+    {
+      "parameters": {
+        "jsCode": "let raw = $input.first().json.output || $json.data || \"\";\nraw = raw.replace(/```json/i, \"\").replace(/```/g, \"\").trim();\n\nlet data;\ntry { data = JSON.parse(raw); }\ncatch(e) { throw new Error(\"Drafts JSON parse error:\\n\" + raw); }\n\n// 1. CRITICAL FIX: Access 'Drafts' with a capital 'D' \n// to match the structure from the AI output.\nconst drafts = data.Drafts || []; \n\n// 2. Corrected casing in the link for consistency: SelectedTopic\nlet body = `Here are 3 drafts for:\\n“$('Code2').first().json.SelectedTopic”\\n\\n`; \n\ndrafts.forEach(d => { body += `${d.id}. ${d.text}\\n\\n`; });\nbody += `Reply with 1, 2, or 3 to publish on LinkedIn.\\n`;\n\n// 3. CORRECTED: Output keys to match capitalized Google Sheet column names \n// (CorrelationID, SelectedTopic, Drafts, EmailBody)\nreturn [{\n  // Corrected casing in link and output key\n  CorrelationID: $('Code2').first().json.CorrelationID, \n  SelectedTopic: $('Code2').first().json.SelectedTopic, \n  Drafts: drafts, \n  EmailBody: body \n}];"
+      },
+      "id": "51b27456-0ae5-49df-b6a1-3ff6f33a7590",
+      "name": "Code3",
+      "type": "n8n-nodes-base.code",
+      "position": [
+        2528,
+        752
+      ],
+      "typeVersion": 2
+    },
+    {
+      "parameters": {
+        "jsCode": "// Extract drafts from sheet row\n// CRITICAL FIX: The Google Sheet column name is \"Drafts\" (Capital D)\nlet drafts = $input.first().json.Drafts || []; \nif (typeof drafts === 'string') {\n  try {\n    drafts = JSON.parse(drafts);\n  } catch (e) {\n    // Corrected error output format to avoid the reserved 'error' key\n    return [{ \n      hasError: true, \n      msg: 'Failed to parse drafts JSON', \n      raw: drafts \n    }];\n  }\n}\n\n// Get selected number from earlier node\n// CRITICAL FIX: The node with the selected number is likely Code1, but ensure the key is right\nconst idx = $item(0).$node[\"Code1\"].json.selectedNumber; \nconst selected = drafts.find(d => Number(d.id) === Number(idx));\n\nif (!selected) {\n  // Corrected error output format to avoid the reserved 'error' key\n  return [{\n    hasError: true,\n    msg: `Draft #${idx} not found`,\n    availableDrafts: drafts.map(d => d.id)\n  }];\n}\n\n// Final output uses the correct capitalized keys from your sheet\nreturn [{\n  CorrelationID: $json.CorrelationID, \n  SelectedTopic: $json.SelectedTopic, \n  finalPost: selected.text\n}];"
+      },
+      "id": "a71afea2-2ae0-4004-bc8f-cf67bfcd3f16",
+      "name": "Code4",
+      "type": "n8n-nodes-base.code",
+      "position": [
+        1952,
+        1056
+      ],
+      "typeVersion": 2
+    },
+    {
+      "parameters": {
+        "person": "TqBVV2kg6h",
+        "text": "={{ $json.finalPost }}",
+        "additionalFields": {}
+      },
+      "id": "3d096cae-1195-4b0e-88a1-f5becfb1d432",
+      "name": "Create a post",
+      "type": "n8n-nodes-base.linkedIn",
+      "position": [
+        2256,
+        1328
+      ],
+      "typeVersion": 1,
+      "credentials": {
+        "linkedInOAuth2Api": {
+          "id": "nzqGK4S56lAfzuTy",
+          "name": "LinkedIn account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "1kmIi_0BxUWmdEgEH5x-VwDCII_9GECydrKs9EGGa9Cc",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Sheet1",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1kmIi_0BxUWmdEgEH5x-VwDCII_9GECydrKs9EGGa9Cc/edit#gid=0"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Stage": "posted",
+            "CorrelationID": "={{ $('Get row(s) in sheet').item.json['CorrelationID'] }}",
+            "LinkedInURN": "={{ $json.urn }}"
+          },
+          "matchingColumns": [
+            "CorrelationID"
+          ],
+          "schema": [
+            {
+              "id": "CorrelationID",
+              "displayName": "CorrelationID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Stage",
+              "displayName": "Stage",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Niche",
+              "displayName": "Niche",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Audience",
+              "displayName": "Audience",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Ideas",
+              "displayName": "Ideas",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "SelectedTopic",
+              "displayName": "SelectedTopic",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Drafts",
+              "displayName": "Drafts",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "LinkedInURN",
+              "displayName": "LinkedInURN",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "row_number",
+              "displayName": "row_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true,
+              "readOnly": true,
+              "removed": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "ae8556b7-7ce1-4040-bb57-c9841e8e65f1",
+      "name": "Update row in sheet1",
+      "type": "n8n-nodes-base.googleSheets",
+      "position": [
+        2528,
+        1056
+      ],
+      "typeVersion": 4.7,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "TrYUDCWgrfWQEzjV",
+          "name": "Google Sheets account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "hariaran00@gmail.com",
+        "subject": "=Posted ✅ “{{ $('Code4').item.json.SelectedTopic }}” [CID: {{ $json.CorrelationID }}]",
+        "message": "=Published to LinkedIn ✅\n\nTopic:\n{{ $('Code4').item.json.SelectedTopic }}\n\nPreview:\n{{($('Code4').item.json.finalPost).slice(0, 200) }}…\n",
+        "options": {}
+      },
+      "id": "3fbb14c4-dbbc-4df8-b4bc-4469b855cde5",
+      "name": "Send a message2",
+      "type": "n8n-nodes-base.gmail",
+      "position": [
+        2752,
+        1056
+      ],
+      "webhookId": "c4837158-b2b7-4230-be5a-6acc21cd8836",
+      "typeVersion": 2.1,
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "GidgajbXguwPFpgR",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "Turn a simple email workflow into a **LinkedIn content machine**. Generate post ideas, draft full posts, and auto-publish to LinkedIn — all controlled by replying to emails.  \n\n---\n\n## 📌 Purpose  \nAutomate your LinkedIn posting pipeline using **AI + Email approvals**.  \n- Generate **10 scroll-stopping post ideas** tailored to your niche & audience.  \n- Approve your favorite by replying to the email with a number.  \n- Receive **3 AI-written drafts** for the chosen idea.  \n- Pick your favorite draft via email reply.  \n- The selected post gets **auto-published to LinkedIn** ✅.  \n- All steps are logged in **Google Sheets**.  \n\n---\n\n## 🔗 Apps Used  \n- **Google Gemini** → generates ideas & drafts  \n- **Gmail** → email-based approval workflow  \n- **Google Sheets** → tracks ideas, drafts, and published posts  \n- **LinkedIn API** → posts directly to your company or personal account  \n\n---\n\n## ✨ Highlights  \n- 📬 Email-based approval → no dashboards, just reply with a number  \n- 📝 10 AI-generated content ideas + 3 full drafts per topic  \n- 🔄 End-to-end tracking in Google Sheets (`ideas → drafts → published`)  \n- ⚡ Auto-posting directly to LinkedIn  \n- ✅ Final confirmation email with preview  \n\n---\n\n## 👤 Best For  \n- Startup founders  \n- Agencies managing multiple clients’ LinkedIn  \n- Solopreneurs & creators who want consistent posting  \n\n---\n\n## 🛠️ Workflow Overview  \n\n```mermaid\nflowchart TD\n    A[Manual Trigger] --&gt; B[AI Agent - Generate 10 Ideas]\n    B --&gt; C[Code - Parse JSON + Correlation ID]\n    C --&gt; D[Google Sheets - Append Ideas]\n    D --&gt; E[Gmail - Send Ideas Email]\n    E --&gt; F[Gmail Trigger - Await Reply]\n    F --&gt; G[Code1 - Extract Reply Number]\n    G --&gt; H[Google Sheets - Fetch Row]\n    H --&gt; I{Switch Stage}\n    I --&gt;|Ideas| J[AI Agent - Generate 3 Drafts]\n    J --&gt; K[Code3 - Parse Drafts]\n    K --&gt; L[Google Sheets - Update Drafts]\n    L --&gt; M[Gmail - Send Drafts Email]\n    I --&gt;|Drafts| N[Code4 - Select Final Draft]\n    N --&gt; O[LinkedIn - Publish Post]\n    O --&gt; P[Google Sheets - Update Posted]\n    P --&gt; Q[Gmail - Send Confirmation]\n",
+        "height": 1360,
+        "width": 704
+      },
+      "id": "6feafaa0-192f-469a-bcf2-5126518c8b1b",
+      "name": "Sticky Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        144,
+        -32
+      ],
+      "typeVersion": 1
+    },
+    {
+      "parameters": {
+        "content": "### 1. Manual Trigger  \nRuns workflow manually for testing or ad-hoc posting.",
+        "height": 256,
+        "width": 272,
+        "color": 4
+      },
+      "id": "e1124185-5066-45d8-b8af-856998e0cb32",
+      "name": "Sticky Note1",
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        976,
+        96
+      ],
+      "typeVersion": 1
+    },
+    {
+      "parameters": {
+        "content": "### 2. Edit Fields (Set Node)  \nDefines **niche** & **audience** for content generation."
+      },
+      "id": "df4b2a2d-9d35-4a8d-831d-d56edc7791a7",
+      "name": "Sticky Note2",
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        1216,
+        96
+      ],
+      "typeVersion": 1
+    },
+    {
+      "parameters": {
+        "content": "### 3. AI Agent (LangChain Agent)  \nGenerates **10 post ideas** in strict JSON format.",
+        "height": 352,
+        "width": 288,
+        "color": 3
+      },
+      "id": "051ed00b-4ac4-426e-b36b-cc545fd7eda8",
+      "name": "Sticky Note3",
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        1472,
+        0
+      ],
+      "typeVersion": 1
+    },
+    {
+      "parameters": {
+        "content": "### 4. Google Gemini Chat Model  \nLLM backend for AI Agent. Requires Gemini API credentials.",
+        "width": 352,
+        "color": 3
+      },
+      "id": "2662a5fb-ffb2-43bc-b75c-275e0ab5384c",
+      "name": "Sticky Note4",
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        1136,
+        400
+      ],
+      "typeVersion": 1
+    },
+    {
+      "parameters": {
+        "content": "### 5. Code (Parse AI Output)  \nCleans JSON, generates correlationId, builds email body.",
+        "height": 224,
+        "width": 224
+      },
+      "id": "3a59036b-b246-4123-8526-a946b029d428",
+      "name": "Sticky Note5",
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        1792,
+        128
+      ],
+      "typeVersion": 1
+    },
+    {
+      "parameters": {
+        "content": "### 6. Append Row in Sheet (Google Sheets)  \nLogs generated ideas, stage set to *ideas*.",
+        "height": 288,
+        "color": 5
+      },
+      "id": "410ee7b5-0952-4144-b83b-b294fc8e6b84",
+      "name": "Sticky Note6",
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        2016,
+        64
+      ],
+      "typeVersion": 1
+    },
+    {
+      "parameters": {
+        "content": "### 7. Send a Message (Gmail)  \nEmails you the ideas. You reply with a number.",
+        "height": 336,
+        "color": 7
+      },
+      "id": "1c578d92-b42d-4999-9b7b-0c9e2a91c663",
+      "name": "Sticky Note7",
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        2240,
+        16
+      ],
+      "typeVersion": 1
+    },
+    {
+      "parameters": {
+        "content": "### 8. Gmail Trigger  \nListens for replies with `[CID: ...]`.",
+        "height": 352,
+        "color": 4
+      },
+      "id": "b462209e-92c7-4dd5-9ba5-abb3990d1c81",
+      "name": "Sticky Note8",
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        960,
+        624
+      ],
+      "typeVersion": 1
+    },
+    {
+      "parameters": {
+        "content": "### 9. Code1 (Extract Reply)  \nParses reply to extract chosen number & correlationId.",
+        "height": 320
+      },
+      "id": "46a8bf03-5e34-4156-a903-4e60b0c81985",
+      "name": "Sticky Note9",
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        1216,
+        624
+      ],
+      "typeVersion": 1
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "1kmIi_0BxUWmdEgEH5x-VwDCII_9GECydrKs9EGGa9Cc",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gid=0",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1O0ewqwJerpjv6h8Zq5jrA4NC-crh4CVcH1uT2PHuUQg/edit#gid=0",
+          "cachedResultName": "Sheet1"
+        },
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "CorrelationID",
+              "lookupValue": "={{ $json.correlationId }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "6801b1a7-6e99-4bdf-a383-d84b800e5412",
+      "name": "Get row(s) in sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "position": [
+        1504,
+        784
+      ],
+      "executeOnce": true,
+      "typeVersion": 4.7,
+      "alwaysOutputData": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "TrYUDCWgrfWQEzjV",
+          "name": "Google Sheets account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "### 10. Get Row(s) in Sheet  \nFetches stored row by correlationId.",
+        "height": 320,
+        "width": 192,
+        "color": 5
+      },
+      "id": "de6ad004-8899-49ff-9e34-0d9ff620d887",
+      "name": "Sticky Note10",
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        1456,
+        624
+      ],
+      "typeVersion": 1
+    },
+    {
+      "parameters": {
+        "content": "### 11. Switch  \nRoutes flow: **ideas → drafts → publish**.",
+        "height": 464,
+        "color": 6
+      },
+      "id": "52afe1d5-5c3a-4ced-8df8-74bb93b79062",
+      "name": "Sticky Note11",
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        1664,
+        624
+      ],
+      "typeVersion": 1
+    },
+    {
+      "parameters": {
+        "content": "### 12. Code2 (Match Selected Idea)  \nFinds the chosen idea & extracts topic."
+      },
+      "id": "e83023a0-1b5a-4c8d-8cde-be31502885c6",
+      "name": "Sticky Note12",
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        1968,
+        864
+      ],
+      "typeVersion": 1
+    },
+    {
+      "parameters": {
+        "content": "### 13. AI Agent1 (Draft Generator)  \nGenerates **3 drafts** (120–200 words each).",
+        "height": 320,
+        "width": 288,
+        "color": 3
+      },
+      "id": "deb70fe2-7c55-43cb-bf8f-cff0831acd0e",
+      "name": "Sticky Note13",
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        2160,
+        544
+      ],
+      "typeVersion": 1
+    },
+    {
+      "parameters": {
+        "content": "### 14. Google Gemini Chat Model1  \nBackend for AI Agent1.",
+        "height": 112,
+        "width": 304,
+        "color": 3
+      },
+      "id": "452e7672-016d-4012-9074-4fd205da26b8",
+      "name": "Sticky Note14",
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        2160,
+        1024
+      ],
+      "typeVersion": 1
+    },
+    {
+      "parameters": {
+        "content": "### 15. Code3 (Parse Drafts)  \nParses drafts JSON, builds email body.",
+        "height": 256
+      },
+      "id": "b0113da7-6561-4df3-83fe-b5d9f4eddf12",
+      "name": "Sticky Note15",
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        2464,
+        656
+      ],
+      "typeVersion": 1
+    },
+    {
+      "parameters": {
+        "content": "### 16. Update Row in Sheet  \nUpdates stage to *drafts*, logs drafts JSON.",
+        "height": 288,
+        "color": 5
+      },
+      "id": "a0149422-c420-4300-929d-8d804b451cba",
+      "name": "Sticky Note16",
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        2720,
+        624
+      ],
+      "typeVersion": 1
+    },
+    {
+      "parameters": {
+        "content": "### 17. Send a Message1 (Gmail)  \nEmails you the 3 drafts for approval.",
+        "height": 320,
+        "color": 7
+      },
+      "id": "ee6d4abb-ff0a-4749-a960-321cd3eab8cc",
+      "name": "Sticky Note17",
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        2960,
+        592
+      ],
+      "typeVersion": 1
+    },
+    {
+      "parameters": {
+        "content": "### 18. Code4 (Match Selected Draft)  \nExtracts final draft based on reply number."
+      },
+      "id": "fbe55eb1-fb5f-4d16-859a-678d30ffcf4b",
+      "name": "Sticky Note18",
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        1920,
+        1168
+      ],
+      "typeVersion": 1
+    },
+    {
+      "parameters": {
+        "content": "### 19. Create a Post (LinkedIn)  \nPublishes final post to LinkedIn.",
+        "color": 6
+      },
+      "id": "8ef7c307-9873-49ea-9bd0-4a558275611a",
+      "name": "Sticky Note19",
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        2208,
+        1248
+      ],
+      "typeVersion": 1
+    },
+    {
+      "parameters": {
+        "content": "### 20. Update Row in Sheet1  \nUpdates sheet stage to *Posted* with LinkedIn URN.",
+        "height": 256,
+        "color": 5
+      },
+      "id": "cad151b9-9b92-4572-b5ef-0b98de5209db",
+      "name": "Sticky Note20",
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        2464,
+        960
+      ],
+      "typeVersion": 1
+    },
+    {
+      "parameters": {
+        "content": "### 21. Send a Message2 (Gmail)  \nSends final confirmation email with preview.",
+        "height": 256,
+        "color": 7
+      },
+      "id": "6423c7e7-6110-44c1-b915-7dcc7909fee6",
+      "name": "Sticky Note21",
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        2688,
+        960
+      ],
+      "typeVersion": 1
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "1kmIi_0BxUWmdEgEH5x-VwDCII_9GECydrKs9EGGa9Cc",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Sheet1",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1kmIi_0BxUWmdEgEH5x-VwDCII_9GECydrKs9EGGa9Cc/edit#gid=0"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "CorrelationID": "={{ $json.correlationId }}",
+            "Stage": "\"Ideas\"",
+            "Niche": "={{ $json.niche }}",
+            "Audience": "={{ $json.audience }}",
+            "Ideas": "={{ $json.ideas }}"
+          },
+          "matchingColumns": [
+            "CorrelationID"
+          ],
+          "schema": [
+            {
+              "id": "CorrelationID",
+              "displayName": "CorrelationID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Stage",
+              "displayName": "Stage",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Niche",
+              "displayName": "Niche",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Audience",
+              "displayName": "Audience",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Ideas",
+              "displayName": "Ideas",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "SelectedTopic",
+              "displayName": "SelectedTopic",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Drafts",
+              "displayName": "Drafts",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "LinkedInURN",
+              "displayName": "LinkedInURN",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "7970ff64-ea13-45e0-b1c1-24dfc78cca37",
+      "name": "Append or update row in sheet1",
+      "type": "n8n-nodes-base.googleSheets",
+      "position": [
+        2080,
+        192
+      ],
+      "typeVersion": 4.7,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "TrYUDCWgrfWQEzjV",
+          "name": "Google Sheets account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "1kmIi_0BxUWmdEgEH5x-VwDCII_9GECydrKs9EGGa9Cc",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gid=0",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/",
+          "cachedResultName": "Sheet1"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "CorrelationID": "={{ $json.CorrelationID}}",
+            "Stage": "\"Drafts\"",
+            "SelectedTopic": "={{ $json.SelectedTopic }}",
+            "Drafts": "={{ $json.Drafts }}"
+          },
+          "matchingColumns": [
+            "CorrelationID"
+          ],
+          "schema": [
+            {
+              "id": "CorrelationID",
+              "displayName": "CorrelationID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Stage",
+              "displayName": "Stage",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Niche",
+              "displayName": "Niche",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Audience",
+              "displayName": "Audience",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Ideas",
+              "displayName": "Ideas",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "SelectedTopic",
+              "displayName": "SelectedTopic",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Drafts",
+              "displayName": "Drafts",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "LinkedInURN",
+              "displayName": "LinkedInURN",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "row_number",
+              "displayName": "row_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true,
+              "readOnly": true,
+              "removed": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "03a197c4-9bbd-465d-a691-99563532c2b1",
+      "name": "Update row in sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "position": [
+        2752,
+        752
+      ],
+      "typeVersion": 4.7,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "TrYUDCWgrfWQEzjV",
+          "name": "Google Sheets account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "hariaran00@gmail.com ",
+        "subject": "=Your 10 LinkedIn Ideas [CID: {{ $json.CorrelationID }}]",
+        "message": "={{ $('Code').item.json.emailBody }}",
+        "options": {}
+      },
+      "id": "6c932a95-a3f5-4c0e-8805-e156de31caa2",
+      "name": "Send a message",
+      "type": "n8n-nodes-base.gmail",
+      "position": [
+        2304,
+        192
+      ],
+      "webhookId": "b2d6878b-8142-4621-bc13-36dc9ab30273",
+      "typeVersion": 2.1,
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "GidgajbXguwPFpgR",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "hariaran00@gmail.com",
+        "subject": "=Drafts for \"{{$json.SelectedTopic}}\" [CID:{{ $json.CorrelationID }}]",
+        "message": "={{ $('Code3').item.json.EmailBody }}",
+        "options": {}
+      },
+      "id": "dd67ef86-8c13-4fca-9480-486bae28850f",
+      "name": "Send a message1",
+      "type": "n8n-nodes-base.gmail",
+      "position": [
+        2976,
+        752
+      ],
+      "webhookId": "52a5c9a2-50c0-4bae-ae92-f779f993bf06",
+      "typeVersion": 2.1,
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "GidgajbXguwPFpgR",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Code": {
+      "main": [
+        [
+          {
+            "node": "Append or update row in sheet1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code1": {
+      "main": [
+        [
+          {
+            "node": "Get row(s) in sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code2": {
+      "main": [
+        [
+          {
+            "node": "AI Agent1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code3": {
+      "main": [
+        [
+          {
+            "node": "Update row in sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code4": {
+      "main": [
+        [
+          {
+            "node": "Create a post",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Switch": {
+      "main": [
+        [
+          {
+            "node": "Code2",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Code4",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent": {
+      "main": [
+        [
+          {
+            "node": "Code",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent1": {
+      "main": [
+        [
+          {
+            "node": "Code3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Edit Fields": {
+      "main": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create a post": {
+      "main": [
+        [
+          {
+            "node": "Update row in sheet1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gmail Trigger": {
+      "main": [
+        [
+          {
+            "node": "Code1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get row(s) in sheet": {
+      "main": [
+        [
+          {
+            "node": "Switch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update row in sheet1": {
+      "main": [
+        [
+          {
+            "node": "Send a message2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model1": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent1",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "When clicking ‘Execute workflow’": {
+      "main": [
+        [
+          {
+            "node": "Edit Fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append or update row in sheet1": {
+      "main": [
+        [
+          {
+            "node": "Send a message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update row in sheet": {
+      "main": [
+        [
+          {
+            "node": "Send a message1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send a message1": {
+      "main": [
+        []
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "ba39b6ac-deb5-49cb-8741-86b91346a54e",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "7e9373b113a1058ad9c7d7d55732c6f8106286b735ef74f629c12486d945647c"
+  },
+  "id": "M1aJj7QdtQHIWIWJ",
+  "tags": []
+}
